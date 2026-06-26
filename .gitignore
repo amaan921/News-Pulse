@@ -1,0 +1,19 @@
+# Python
+scraper/venv/
+scraper/__pycache__/
+scraper/*.pyc
+scraper/news_pulse.db
+
+# Node
+backend/node_modules/
+frontend/node_modules/
+frontend/.next/
+
+# Environment files — never commit these
+.env
+.env.local
+**/.env
+**/.env.local
+
+# macOS
+.DS_Store
