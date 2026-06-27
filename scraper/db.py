@@ -1,115 +1,137 @@
 # scraper/db.py
-import sqlite3
 import os
+from datetime import datetime, timezone
+from dotenv import load_dotenv
+from pymongo import MongoClient, ASCENDING, DESCENDING
+from pymongo.errors import DuplicateKeyError
 
-DB_PATH = os.path.join(os.path.dirname(__file__), "news_pulse.db")
+load_dotenv()
+
+MONGO_URI = os.environ.get("MONGO_URI", "mongodb://localhost:27017")
+MONGO_DB  = os.environ.get("MONGO_DB",  "news_pulse")
+
+_client = None
+_db     = None
 
 
-def get_connection():
-    conn = sqlite3.connect(DB_PATH)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
-    conn.execute("PRAGMA foreign_keys=ON")
-    return conn
+def get_db():
+    """Return the database handle. Reuses the connection across calls."""
+    global _client, _db
+    if _db is None:
+        _client = MongoClient(MONGO_URI)
+        _db     = _client[MONGO_DB]
+    return _db
 
 
 def init_db():
-    """Ensure DB tables exist."""
-    conn = get_connection()
-    conn.executescript("""
-        CREATE TABLE IF NOT EXISTS sources (
-            id         INTEGER PRIMARY KEY AUTOINCREMENT,
-            name       TEXT NOT NULL,
-            url        TEXT NOT NULL UNIQUE,
-            created_at TEXT DEFAULT (datetime('now'))
-        );
+    """
+    Create collections and indexes if they don't exist yet.
+    Safe to call on every run — MongoDB ignores already-existing indexes.
+    """
+    db = get_db()
 
-        CREATE TABLE IF NOT EXISTS articles (
-            id           TEXT PRIMARY KEY,
-            source_name  TEXT NOT NULL,
-            headline     TEXT NOT NULL,
-            summary      TEXT,
-            body         TEXT,
-            url          TEXT NOT NULL UNIQUE,
-            published_at TEXT,
-            fetched_at   TEXT DEFAULT (datetime('now')),
-            cluster_id   TEXT REFERENCES clusters(id) ON DELETE SET NULL
-        );
+    # articles collection
+    db.articles.create_index("url",          unique=True)   # dedup guard
+    db.articles.create_index("cluster_id")                  # fast cluster lookup
+    db.articles.create_index("published_at", DESCENDING)    # timeline queries
+    db.articles.create_index("source_name")                 # filter by source
 
-        CREATE TABLE IF NOT EXISTS clusters (
-            id         TEXT PRIMARY KEY,
-            label      TEXT NOT NULL,
-            created_at TEXT DEFAULT (datetime('now')),
-            updated_at TEXT DEFAULT (datetime('now'))
-        );
+    # clusters collection
+    db.clusters.create_index("updated_at",   DESCENDING)
 
-        CREATE INDEX IF NOT EXISTS idx_articles_cluster
-            ON articles(cluster_id);
-
-        CREATE INDEX IF NOT EXISTS idx_articles_published
-            ON articles(published_at);
-
-        CREATE INDEX IF NOT EXISTS idx_articles_source
-            ON articles(source_name);
-    """)
-    conn.commit()
-    conn.close()
-    print(f"[db] schema ready at {DB_PATH}")
+    print(f"[db] MongoDB ready — {MONGO_DB} @ {MONGO_URI[:40]}...")
 
 
 def article_exists(url: str) -> bool:
-    """Check whether a URL is already in the DB."""
-    conn = get_connection()
-    row = conn.execute("SELECT 1 FROM articles WHERE url = ?", (url,)).fetchone()
-    conn.close()
-    return row is not None
+    """Check whether a URL is already stored."""
+    db = get_db()
+    return db.articles.find_one({"url": url}, {"_id": 1}) is not None
 
 
-def save_articles(articles: list[dict]):
-    """Bulk-insert articles; duplicates are ignored."""
-    conn = get_connection()
-    conn.executemany("""
-        INSERT OR IGNORE INTO articles
-            (id, source_name, headline, summary, body, url, published_at)
-        VALUES
-            (:id, :source_name, :headline, :summary, :body, :url, :published_at)
-    """, articles)
-    conn.commit()
-    inserted = conn.total_changes
-    conn.close()
+def save_articles(articles: list[dict]) -> int:
+    """
+    Bulk-insert new articles. Skips duplicates by URL.
+    Returns the number of documents actually inserted.
+    """
+    if not articles:
+        return 0
+
+    db = get_db()
+    inserted = 0
+
+    for article in articles:
+        doc = {
+            "_id":          article["id"],          # use our SHA1 id as Mongo _id
+            "source_name":  article["source_name"],
+            "headline":     article["headline"],
+            "summary":      article.get("summary"),
+            "body":         article.get("body"),
+            "url":          article["url"],
+            "published_at": article.get("published_at"),
+            "fetched_at":   datetime.now(timezone.utc).isoformat(),
+            "cluster_id":   None,
+        }
+        try:
+            db.articles.insert_one(doc)
+            inserted += 1
+        except DuplicateKeyError:
+            pass   # already stored — skip silently
+
     return inserted
 
 
 def save_clusters(clusters: list[dict], article_assignments: dict[str, str]):
-    
-    conn = get_connection()
+    """
+    Upsert cluster documents and stamp each article with its cluster_id.
 
-    conn.executemany("""
-        INSERT INTO clusters (id, label, updated_at)
-        VALUES (:id, :label, datetime('now'))
-        ON CONFLICT(id) DO UPDATE SET
-            label      = excluded.label,
-            updated_at = datetime('now')
-    """, clusters)
+    clusters            — list of {id, label}
+    article_assignments — {article_id: cluster_id}
+    """
+    if not clusters:
+        return
 
-    # Assign cluster_id to each article
-    conn.executemany(
-        "UPDATE articles SET cluster_id = ? WHERE id = ?",
-        [(cid, aid) for aid, cid in article_assignments.items()]
-    )
+    db  = get_db()
+    now = datetime.now(timezone.utc).isoformat()
 
-    conn.commit()
-    conn.close()
+    # Upsert each cluster
+    for cluster in clusters:
+        db.clusters.update_one(
+            {"_id": cluster["id"]},
+            {"$set": {
+                "_id":        cluster["id"],
+                "label":      cluster["label"],
+                "updated_at": now,
+            },
+             "$setOnInsert": {"created_at": now}},
+            upsert=True,
+        )
+
+    # Stamp articles with their cluster_id in bulk
+    # Group by cluster_id so we do one updateMany per cluster (faster than one per article)
+    from collections import defaultdict
+    by_cluster = defaultdict(list)
+    for article_id, cluster_id in article_assignments.items():
+        by_cluster[cluster_id].append(article_id)
+
+    for cluster_id, article_ids in by_cluster.items():
+        db.articles.update_many(
+            {"_id": {"$in": article_ids}},
+            {"$set": {"cluster_id": cluster_id}},
+        )
 
 
 def fetch_recent_articles(limit: int = 500) -> list[dict]:
-    """Pull recent articles for re-clustering. Returns list of dicts."""
-    conn = get_connection()
-    rows = conn.execute("""
-        SELECT id, headline, summary, body, source_name, published_at
-        FROM articles
-        ORDER BY fetched_at DESC
-        LIMIT ?
-    """, (limit,)).fetchall()
-    conn.close()
-    return [dict(r) for r in rows]
+    """Pull the most recently fetched articles for re-clustering."""
+    db   = get_db()
+    docs = db.articles.find(
+        {},
+        {"_id": 1, "headline": 1, "summary": 1, "body": 1,
+         "source_name": 1, "published_at": 1}
+    ).sort("fetched_at", DESCENDING).limit(limit)
+
+    # Rename _id → id to match the rest of the codebase
+    result = []
+    for doc in docs:
+        doc["id"] = str(doc.pop("_id"))
+        result.append(doc)
+    return result

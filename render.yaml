@@ -1,0 +1,28 @@
+# Render Blueprint — deploy at https://dashboard.render.com/blueprints
+# Connect this repo, then set FRONTEND_URL after deploying the Vercel frontend.
+#
+# Note: persistent disk requires a paid Render plan (Starter+).
+# For a fully free backend with persistent SQLite, use Fly.io (see README).
+
+services:
+  - type: web
+    name: news-pulse-api
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: starter
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: MONGO_URI
+        sync: false
+      - key: MONGO_DB
+        value: news_pulse
+      - key: PYTHON_BIN
+        value: python3
+      - key: SCRAPER_SCRIPT
+        value: /app/scraper/main.py
+      - key: INGEST_SECRET
+        generateValue: true
+      - key: FRONTEND_URL
+        sync: false

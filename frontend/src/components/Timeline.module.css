@@ -1,0 +1,132 @@
+.container {
+  width: 100%;
+  position: relative;
+}
+
+.axis {
+  position: relative;
+  height: 28px;
+  margin-bottom: 4px;
+}
+
+.tick {
+  position: absolute;
+  transform: translateX(-50%);
+  font-size: 0.7rem;
+  color: var(--text-muted);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.track {
+  position: relative;
+  width: 100%;
+  min-height: 80px;
+  overflow: visible;
+}
+
+.gridLine {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--border);
+  opacity: 0.4;
+  pointer-events: none;
+}
+
+.block {
+  position: absolute;
+  height: 60px;
+  border: 1px solid;
+  border-radius: var(--radius-sm);
+  padding: 8px 12px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  overflow: hidden;
+  font-family: inherit;
+  text-align: left;
+  transition: all 0.2s ease;
+  min-width: 100px;
+}
+
+.block:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.3);
+  z-index: 10;
+}
+
+.block.selected {
+  ring: 2px;
+  box-shadow: 0 0 0 2px rgba(6, 182, 212, 0.5), 0 4px 20px rgba(0, 0, 0, 0.3);
+  transform: translateY(-2px);
+  z-index: 11;
+}
+
+.blockLabel {
+  font-size: 0.78rem;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.2;
+}
+
+.blockMeta {
+  font-size: 0.65rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sourceDots {
+  display: flex;
+  gap: 3px;
+  margin-top: 1px;
+}
+
+.sourceDot {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.08);
+  font-size: 0.55rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-transform: uppercase;
+}
+
+.legend {
+  margin-top: 12px;
+  text-align: center;
+}
+
+.legendLabel {
+  font-size: 0.7rem;
+  color: var(--text-muted);
+}
+
+.empty {
+  padding: 60px 20px;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 0.9rem;
+}
+
+@media (max-width: 768px) {
+  .block {
+    min-width: 80px;
+    height: 50px;
+    padding: 6px 8px;
+  }
+  .blockLabel { font-size: 0.7rem; }
+  .blockMeta { font-size: 0.6rem; }
+  .sourceDots { display: none; }
+}

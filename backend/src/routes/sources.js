@@ -4,21 +4,28 @@ const { getDb } = require("../db");
 const router = Router();
 
 // GET /sources — unique source names for filter dropdowns
-router.get("/", (_req, res, next) => {
+router.get("/", async (_req, res, next) => {
   try {
-    const db = getDb();
+    const db = await getDb();
 
-    const sources = db
-      .prepare(
-        `SELECT
-           source_name AS name,
-           COUNT(*) AS article_count,
-           MAX(published_at) AS latest_article
-         FROM articles
-         GROUP BY source_name
-         ORDER BY source_name ASC`
-      )
-      .all();
+    const sources = await db.collection("articles").aggregate([
+      {
+        $group: {
+          _id: "$source_name",
+          article_count: { $sum: 1 },
+          latest_article: { $max: "$published_at" },
+        },
+      },
+      {
+        $project: {
+          _id: 0,
+          name: "$_id",
+          article_count: 1,
+          latest_article: 1,
+        },
+      },
+      { $sort: { name: 1 } },
+    ]).toArray();
 
     res.json({ ok: true, data: sources });
   } catch (err) {

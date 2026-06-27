@@ -1,0 +1,53 @@
+name: Scheduled Ingest
+
+on:
+  schedule:
+    # Every 6 hours (UTC)
+    - cron: "0 */6 * * *"
+  workflow_dispatch:
+
+jobs:
+  trigger-ingest:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger backend ingest
+        env:
+          API_URL: ${{ secrets.API_URL }}
+          INGEST_SECRET: ${{ secrets.INGEST_SECRET }}
+        run: |
+          if [ -z "$API_URL" ]; then
+            echo "API_URL secret not set — skipping."
+            exit 0
+          fi
+
+          HEADERS=(-H "Content-Type: application/json")
+          if [ -n "$INGEST_SECRET" ]; then
+            HEADERS+=(-H "Authorization: Bearer $INGEST_SECRET")
+          fi
+
+          echo "Triggering ingest at $API_URL/ingest/cron"
+          RESPONSE=$(curl -sS -X POST "${API_URL%/}/ingest/cron" "${HEADERS[@]}")
+          echo "$RESPONSE"
+
+          JOB_ID=$(echo "$RESPONSE" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('data',{}).get('jobId',''))" 2>/dev/null || true)
+          if [ -z "$JOB_ID" ]; then
+            echo "No job ID returned — ingest may have failed."
+            exit 1
+          fi
+
+          echo "Job $JOB_ID started — polling status..."
+          for i in $(seq 1 60); do
+            STATUS=$(curl -sS "${API_URL%/}/ingest/status/$JOB_ID" | python3 -c "import sys,json; print(json.load(sys.stdin).get('data',{}).get('status',''))" 2>/dev/null || true)
+            echo "  attempt $i: $STATUS"
+            if [ "$STATUS" = "completed" ] || [ "$STATUS" = "failed" ]; then
+              break
+            fi
+            sleep 10
+          done
+
+          if [ "$STATUS" != "completed" ]; then
+            echo "Ingest did not complete successfully (status: $STATUS)"
+            exit 1
+          fi
+
+          echo "Ingest completed."

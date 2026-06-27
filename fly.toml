@@ -1,0 +1,30 @@
+# Fly.io config — free tier supports persistent volumes for SQLite.
+# Deploy: fly launch --no-deploy && fly volumes create news_pulse_data --size 1 --region iad && fly deploy
+
+app = "news-pulse-api"
+primary_region = "iad"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  NODE_ENV = "production"
+  DB_PATH = "/data/news_pulse.db"
+  PYTHON_BIN = "python3"
+  SCRAPER_SCRIPT = "/app/scraper/main.py"
+
+[http_service]
+  internal_port = 4000
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+
+  [http_service.concurrency]
+    type = "requests"
+    hard_limit = 50
+    soft_limit = 40
+
+[[mounts]]
+  source = "news_pulse_data"
+  destination = "/data"

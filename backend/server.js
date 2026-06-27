@@ -16,7 +16,10 @@ const { closeDb } = require("./src/db");
 const app  = express();
 const PORT = parseInt(process.env.PORT, 10) || 4000;
 
-app.use(cors());
+const corsOptions = process.env.FRONTEND_URL
+  ? { origin: process.env.FRONTEND_URL.split(",").map((s) => s.trim()) }
+  : {};
+app.use(cors(corsOptions));
 app.use(express.json());
 app.use(requestLogger());
 
@@ -43,13 +46,19 @@ const server = app.listen(PORT, () => {
 });
 
 // Graceful shutdown
-function shutdown(signal) {
+async function shutdown(signal) {
   console.log(`\n[server] ${signal} received — shutting down`);
-  server.close(() => {
-    closeDb();
+  server.close(async () => {
+    await closeDb();
     process.exit(0);
   });
 }
 
-process.on("SIGINT",  () => shutdown("SIGINT"));
-process.on("SIGTERM", () => shutdown("SIGTERM"));
+process.on("SIGINT",  () => shutdown("SIGINT").catch((err) => {
+  console.error(err);
+  process.exit(1);
+}));
+process.on("SIGTERM", () => shutdown("SIGTERM").catch((err) => {
+  console.error(err);
+  process.exit(1);
+}));

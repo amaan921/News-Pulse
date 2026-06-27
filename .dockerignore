@@ -1,0 +1,22 @@
+# Dependencies
+**/node_modules
+**/.next
+scraper/venv
+scraper/__pycache__
+scraper/*.pyc
+
+# Local data & secrets
+scraper/news_pulse.db
+scraper/news_pulse.db-*
+.env
+**/.env
+**/.env.local
+
+# Git & IDE
+.git
+.gitignore
+.DS_Store
+
+# Docs (not needed in image)
+frontend/
+*.md
